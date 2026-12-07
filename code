@@ -1,0 +1,82 @@
+from pathlib import Path
+from langchain_ollama import ChatOllama
+from langchain.tools import tool
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessageChunk
+
+WORKSPACE = Path(r"C:\Users\randy\Ollama_Workspace").resolve()
+MAX_CHARS = 4000
+
+def safe_path(filename: str) -> Path | None:
+    """Return the full path only if it stays inside the workspace."""
+    path = (WORKSPACE / filename).resolve()
+    if path.is_relative_to(WORKSPACE):
+        return path
+    return None
+
+@tool
+def list_files() -> str:
+    """List all files in the workspace folder."""
+    files = [p.name for p in WORKSPACE.iterdir() if p.is_file()]
+    return "\n".join(files) if files else "No files found."
+
+@tool
+def read_file(filename: str) -> str:
+    """Read the text of one file in the workspace folder, by its exact filename."""
+    path = safe_path(filename)
+    if path is None or not path.is_file():
+        return f"File not found: {filename}"
+    return path.read_text(encoding="utf-8", errors="replace")[:MAX_CHARS]
+
+@tool
+def read_all_files() -> str:
+    """Read the contents of every file in the workspace folder."""
+    parts = []
+    for p in WORKSPACE.iterdir():
+        if p.is_file():
+            text = p.read_text(encoding="utf-8", errors="replace")[:MAX_CHARS]
+            parts.append(f"--- {p.name} ---\n{text}")
+    return "\n\n".join(parts) if parts else "No files found."
+
+agentmodel="ministral-3:8b"
+#"llama3.2":        default, works fine
+#"qwen3.5:4b":      slower, but works great
+#"llama3.2:1b":     can't use current tools
+#"smollm2:1.7b":    can't use current tools
+#"phi4-mini":       makes stuff up
+#"gemma3:4b":       doesn't support tools
+#"qwen3:8b":        very slow, works fine
+#"ministral-3:8b":  very fast, works fine
+
+temp=0.7
+#0.2
+
+agent = create_agent(
+    ChatOllama(model=agentmodel, temperature=temp),
+    tools=[list_files, read_file, read_all_files],
+    system_prompt=
+    "You are a helpful librarian. You have tools to read files in the user's workspace. "
+    "The workspace contains the user's personal information."
+    "For ANY question about the user or their things, FIRST call read_all_files, "
+    "read what it returns, and use that information to answer. "
+    "Never ask the user for information that might be in the files. "
+    "Never guess. If the files don't contain the answer, say so."
+)
+
+question = "Make a sentence using my dog's name and my favorite color."
+#and what is in dog_name.txt?
+#What files do I have?  What are the contents of dog_name.txt?  What are the contents favorite_color.py?
+#List the contents of all the files in your workspace.
+
+for chunk, metadata in agent.stream(
+    {"messages": [{"role": "user", "content": question}]},
+    stream_mode="messages",
+):
+    if isinstance(chunk, AIMessageChunk) and chunk.content:
+        print(chunk.content, end="", flush=True)
+print()
+
+# play around with temperature and agent model
+# understand what everything does
+# create doc with info
+#LLM Benchmarking
